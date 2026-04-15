@@ -1,0 +1,83 @@
+name: Build and Deploy to EKS
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'app.py'
+      - 'requirements.txt'
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: githubactiondemo
+  CLUSTER_NAME: dev-cluster
+  DEPLOYMENT_NAME: githubactiondemo
+  CONTAINER_NAME: githubactiondemo-container
+  K8S_NAMESPACE: dev
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write
+      contents: write  # <-- Needed to push back changes
+
+    steps:
+      # Checkout code
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Configure AWS credentials
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::952889062243:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Login to ECR
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Set image tag (short commit SHA)
+      - name: Set image tag
+        id: vars
+        run: echo "TAG=$(echo ${GITHUB_SHA} | cut -c1-7)" >> $GITHUB_ENV
+
+      # Build and push Docker image
+      - name: Build and push Docker image
+        run: |
+          docker build -t $ECR_REPOSITORY:$TAG .
+          docker tag $ECR_REPOSITORY:$TAG ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$TAG
+          docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$TAG
+
+      # Update the deployment.yaml image tag
+      - name: Update Kubernetes manifest image tag
+        run: |
+          sed -i "s|image: .*|image: ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$TAG|" k8s/deployment.yaml
+
+      # Commit and push manifest changes
+      - name: Commit and push updated deployment.yaml
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/deployment.yaml
+          git commit -m "Update image tag to $TAG"
+          git push
+
+      # Install kubectl
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.30.0
+
+      # Update kubeconfig
+      - name: Update kubeconfig for EKS cluster
+        run: |
+          aws eks update-kubeconfig --region $AWS_REGION --name $CLUSTER_NAME
+
+      # Deploy to EKS
+      - name: Deploy to EKS
+        run: |
+          kubectl apply -f k8s/deployment.yaml
