@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: githubactiondemo
+  namespace: dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: githubactiondemo
+  template:
+    metadata:
+      labels:
+        app: githubactiondemo
+    spec:
+      containers:
+        - name: githubactiondemo-container
+          image: 952889062243.dkr.ecr.us-east-1.amazonaws.com/githubactiondemo:458d1df
+          ports:
+            - containerPort: 5000
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "250m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: githubactiondemo-service 
+  namespace: dev
+spec:
+  selector:
+    app: githubactiondemo
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 5000
+  type: ClusterIP
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: githubactiondemo
+  namespace: dev
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: githubactiondemo
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 50
